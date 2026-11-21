@@ -67,6 +67,7 @@ ros2 topic pub -r 20 /commands/motor/speed std_msgs/msg/Float64 "{data: 3793.0}"
 | Odometry | `/odom` | tbd | Follows `/sensors/core` |
 | Drive commands | `/ackermann_cmd` | tbd | Rate of the controller / planner |
 | Steering command | `/commands/servo/position` | tbd | To be measured |
+| Motor command | `/commands/motor/speed` | tbd | To be measured |
 | Vicon tracking | Vicon system | tbd | - |
 | Simulation physics step | Simulator | tbd | - |
 
