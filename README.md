@@ -4,10 +4,11 @@ This repository contains the documentation for the Athena project, covering its 
 
 ![Branching model](images/athena-smaller.jpg)
 
-For more detailed documentation, see the Notion workspace.
+For more detailed documentation, see the Notion workspace. The data and scripts used to create the figures in this document are in the repository [athena-data-analysis](https://github.com/Autonomous-System-ZHAW/athena-data-analysis).
 
 ## Contents
 
+- [Vehicle Parameters](#vehicle-parameters)
 - [Branching Model](#branching-model)
 - [High-Level Stack Overview](#high-level-stack-overview)
 - [Software Stack Overview](#software-stack-overview)
@@ -42,19 +43,106 @@ $$
 
 ### Drive
 
-| Parameter          | Value  | Unit       |
-|:-------------------|-------:|:-----------|
-| Speed-to-ERPM gain | 3793.0 | ERPM/(m/s) |
-| Speed-to-ERPM offset | 0.0  | ERPM       |
+| Parameter                        |   Value | Unit            | Note |
+|:---------------------------------|--------:|:----------------|:-----|
+| Speed-to-ERPM gain               |  3791.0 | ERPM/(m/s)      | Configured value; measured ratio is ~3930 (open point), see Fig. 5 |
+| Speed-to-ERPM offset             |     0.0 | ERPM            | |
+| Minimum velocity                 |    0.37 | m/s             | VESC open-loop limit `foc_openloop_rpm` = 1400 ERPM; 1400 / 3791 = 0.37 m/s |
+| Servo gain (VESC config)         |    0.86 | servo units/rad | Command → servo: s = 0.86 · δ_cmd |
+| Max. steering angle              |    0.25 | rad             | Clipping in the VESC config |
+| Steering gain, left (measured)   |   0.728 | servo units/rad | Servo → wheel angle, fit from servo test, see Fig. 1 |
+| Steering gain, right (measured)  |   0.755 | servo units/rad | Servo → wheel angle, fit from servo test (0.757), see Fig. 1 |
+| Steering backlash, left          |   0.020 | servo units     | Fit on servo test gives 0.026; tuned to 0.020 for the sim, see Fig. 1 |
+| Steering backlash, right         |   0.023 | servo units     | Measured, see Fig. 1 |
+| Servo rest position              | −0.0045 | servo units     | From driving straight (cmd 0): real car curves right with κ ≈ −0.022 1/m → δ ≈ −0.006 rad → −0.006 · 0.755 (measured right gain, not the config gain 0.86) = −0.0045. Static servo test at servo 0.5 gives −0.0107 (−0.0142 rad), see Fig. 1 |
+| Steering dead time (sim)         |    0.04 | s               | Added in the sim on top of Isaac's own delay, see Fig. 4 |
+| Speed dead time (sim)            |    0.05 | s               | Added in the sim on top of Isaac's own delay, see Fig. 4 |
+
+s = servo command − 0.5 (deflection from centre), δ = steering angle of the wheel. The config gain 0.86 converts a *commanded* angle into a servo value; the measured gains 0.728 / 0.755 relate a servo deflection to the *actual* wheel angle. Values that describe the wheel (backlash, rest position) are therefore converted with the measured gains.
+
+#### Back EMF and minimum velocity
+
+When the motor spins, its magnets move past the stator coils and induce a voltage in them: the back electromotive force (back EMF). It works against the supply voltage and grows linearly with motor speed. Without Hall sensors, the VESC's sensorless FOC uses this voltage to estimate the rotor position. At low speed the back EMF is too small to measure reliably, so below `foc_openloop_rpm` = 1400 ERPM the VESC drives the motor open loop, without knowing the rotor position. With the gain of 3791 ERPM/(m/s) this corresponds to about 0.37 m/s.
+
+#### Steering characteristic
+
+The VESC converts the commanded steering angle into a servo value with a single gain (0.86). The measured characteristic of the wheel is different: each side has its own gain, and around the centre there is backlash where the servo moves but the wheel does not. The sim models this with the measured values. The angle test (validation) and the sim with the steering model lie on the same characteristic; the dashed line shows what the VESC configuration assumes.
+
+![Fig. 1: Steering characteristic](images/fig1_steering_characteristic.png)
+
+#### Ackermann steering in the sim
+
+The steering model in the sim actuator node outputs the steering angle δ of a virtual centre wheel. From it, the node computes the angles of the two front wheels with Ackermann geometry and sends them directly to the wheel joints (Fig. 2): both front wheels point at the same turning centre on the rear axle line, so the inner wheel steers more than the outer wheel.
+
+R = L / tan δ,  δ_left = atan(L / (R − b/2)),  δ_right = atan(L / (R + b/2)),  with L = 0.258 m and b = 0.17 m (values in the actuator node).
+
+The Isaac Ackermann Controller is bypassed for steering, because it sets the wheel angles to 0 for very small steering angles. It therefore cannot reproduce the rest position (δ ≈ −0.006 rad), and the sim would drive straight while the real car pulls right (Fig. 3).
+
+![Fig. 2: Ackermann geometry](images/fig5_ackermann_geometry.png)
+
+#### Validation: driven curvature
+
+Constant steering commands at ~1 m/s, 3 runs each, curvature κ from Vicon (real) and the sim pose (sim, steering model with Ackermann geometry, see Fig. 2). The sim matches the real car within about 0.6° steering angle; it mostly steers 3–5 % less. When driving straight (cmd 0), the real car pulls right with κ ≈ −0.022 1/m; the sim reproduces this through the rest position (κ ≈ −0.020 1/m).
+
+| cmd [rad] | κ real [1/m] | κ sim [1/m] | Difference as steering angle |
+|----------:|-------------:|------------:|-----------------------------:|
+|     −0.25 |       −1.008 |      −1.014 |                       ≈ 0.1° |
+|     −0.20 |       −0.811 |      −0.775 |                       ≈ 0.5° |
+|     −0.15 |       −0.568 |      −0.541 |                       ≈ 0.4° |
+|     −0.10 |       −0.308 |      −0.321 |                       ≈ 0.2° |
+|      0.00 |       −0.022 |      −0.020 |                      ≈ 0.03° |
+|     +0.10 |       +0.359 |      +0.325 |                       ≈ 0.5° |
+|     +0.15 |       +0.572 |      +0.551 |                       ≈ 0.3° |
+|     +0.20 |       +0.831 |      +0.790 |                       ≈ 0.6° |
+|     +0.25 |       +1.068 |      +1.035 |                       ≈ 0.5° |
+
+Steering angle δ = atan(L · κ) with wheelbase L = 0.26 m.
+
+![Fig. 3: Straight driving (cmd 0): the real car pulls right; the sim reproduces this only with the rest position](images/fig4_straight_driving.png)
+
+#### Dead times
+
+#### Not yet finished!
+The real car responds about 85 ms after a step command, for steering and for speed (median of the step tests). Isaac alone responds faster (steering 47 ms, speed 9 ms). The actuator model adds 0.04 s to steering and 0.05 s to speed; with it, the sim reaches 86 ms for steering and 61 ms for speed. Steering matches; speed still responds about 25 ms earlier than the real car (open point).
+
+![Fig. 4: Dead times](fig2_dead_times.png)
+
+#### Speed-to-ERPM gain
+
+The configured gain follows from the drivetrain:
+
+| Step | Value | Source |
+|:--|--:|:--|
+| Wheel circumference | π · 0.065 m = 0.2042 m | wheel diameter 65 mm |
+| Wheel speed at 1 m/s | 60 / 0.2042 = 293.8 rpm | |
+| Gear ratio | 38/13 · 64/29 = 6.451 | two gear stages |
+| Motor speed at 1 m/s | 293.8 · 6.451 = 1895 rpm | |
+| Electrical speed (2 pole pairs) | 1895 · 2 = 3791 ERPM | 3791 configured |
+
+
+Measured driving straight at steady 0.6 and 0.9 m/s (speed step tests, VESC ERPM vs. Vicon in the steady 0.65 s before each step, 6 windows), the gain is 3778 ± 33 ERPM/(m/s). This confirms the configured 3791 (−0.4 %).
+
+| Run | Step at | Speed level [m/s] | Gain [ERPM/(m/s)] |
+|:--|--:|--:|--:|
+| speed 01 | 5.5 s | 0.9 | 3787 |
+| speed 01 | 7.5 s | 0.6 | 3799 |
+| speed 02 | 5.5 s | 0.9 | 3775 |
+| speed 02 | 7.5 s | 0.6 | 3779 |
+| speed 03 | 5.5 s | 0.9 | 3718 |
+| speed 03 | 7.5 s | 0.6 | 3813 |
+| **mean ± std** | | | **3778 ± 33** |
+
+Windows directly after starting (step at 3.5 s) are excluded because the speed is still overshooting there.
+
 
 $$
-\text{ERPM} = 3793.0 \cdot v
+\text{ERPM} = 3791.0 \cdot v
 $$
 
 **Example:** Command a speed of 1 m/s:
 
 ```bash
-ros2 topic pub -r 20 /commands/motor/speed std_msgs/msg/Float64 "{data: 3793.0}"
+ros2 topic pub -r 20 /commands/motor/speed std_msgs/msg/Float64 "{data: 3791.0}"
 ```
 
 ### Frequency
